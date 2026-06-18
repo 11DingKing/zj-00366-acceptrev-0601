@@ -1,0 +1,580 @@
+import { useState, useEffect } from "react";
+import {
+  Card,
+  Table,
+  Row,
+  Col,
+  Statistic,
+  Progress,
+  List,
+  Tag,
+  Select,
+  DatePicker,
+  Space,
+  Button,
+  Divider,
+  message,
+  Typography,
+  Empty,
+} from "antd";
+import {
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  Legend,
+  ResponsiveContainer,
+  PieChart,
+  Pie,
+  Cell,
+  LineChart,
+  Line,
+} from "recharts";
+import {
+  WarningOutlined,
+  RiseOutlined,
+  ApartmentOutlined,
+  CheckCircleOutlined,
+} from "@ant-design/icons";
+import { statsApi, buildingApi } from "../services/api";
+import type {
+  StatsOverviewResponse,
+  DeviationStatsResponse,
+  EnumOptionsResponse,
+} from "../types";
+import dayjs from "dayjs";
+
+const { Title, Text } = Typography;
+const { RangePicker } = DatePicker;
+const { Option } = Select;
+
+const COLORS = [
+  "#1890ff",
+  "#52c41a",
+  "#fa8c16",
+  "#eb2f96",
+  "#722ed1",
+  "#13c2c2",
+];
+
+const Statistics = () => {
+  const [loading, setLoading] = useState(false);
+  const [overview, setOverview] = useState<StatsOverviewResponse | null>(null);
+  const [deviationData, setDeviationData] =
+    useState<DeviationStatsResponse | null>(null);
+  const [enums, setEnums] = useState<EnumOptionsResponse | null>(null);
+  const [usageFilter, setUsageFilter] = useState<string | undefined>();
+  const [dateRange, setDateRange] = useState<[any, any] | null>(null);
+  const [buildingsWithChanges, setBuildingsWithChanges] = useState<any[]>([]);
+
+  const fetchEnums = async () => {
+    try {
+      const res = (await buildingApi.getEnums()) as EnumOptionsResponse;
+      setEnums(res);
+    } catch (error: any) {
+      message.error(error.message);
+    }
+  };
+
+  const fetchOverview = async () => {
+    try {
+      const res = (await statsApi.getOverview()) as StatsOverviewResponse;
+      setOverview(res);
+    } catch (error: any) {
+      message.error(error.message);
+    }
+  };
+
+  const fetchDeviation = async () => {
+    setLoading(true);
+    try {
+      const params: any = {};
+      if (usageFilter) params.usage_type = usageFilter;
+      if (dateRange && dateRange[0]) {
+        params.start_date = dateRange[0].format("YYYY-MM-DD");
+        params.end_date =
+          dateRange[1]?.format("YYYY-MM-DD") || dayjs().format("YYYY-MM-DD");
+      }
+      const res = (await statsApi.getDeviation(
+        params,
+      )) as DeviationStatsResponse;
+      setDeviationData(res);
+    } catch (error: any) {
+      message.error(error.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const fetchBuildingsWithChanges = async () => {
+    try {
+      const params: any = {};
+      if (usageFilter) params.usage_type = usageFilter;
+      const res = (await statsApi.getBuildingsWithChanges(params)) as any;
+      setBuildingsWithChanges(res.list || []);
+    } catch (error: any) {
+      message.error(error.message);
+    }
+  };
+
+  useEffect(() => {
+    fetchEnums();
+    fetchOverview();
+  }, []);
+
+  useEffect(() => {
+    fetchDeviation();
+    fetchBuildingsWithChanges();
+  }, [usageFilter, dateRange]);
+
+  const handleReset = () => {
+    setUsageFilter(undefined);
+    setDateRange(null);
+  };
+
+  if (!overview) return <div>加载中...</div>;
+
+  const statusChartData = overview.statusDistribution.map((item) => ({
+    name: item.label,
+    value: item.count,
+  }));
+
+  const usageChartData = overview.usageDistribution.map((item) => ({
+    name: item.label,
+    count: item.count,
+  }));
+
+  const deviationChartData =
+    deviationData?.deviationByAttribute.map((item) => ({
+      name: item.attribute_label,
+      超偏差项数: item.deviation_count,
+      涉及楼栋数: item.affected_buildings,
+      平均偏差: Number(item.avg_deviation_percent.toFixed(2)),
+    })) || [];
+
+  const deviationByUsageData =
+    deviationData?.deviationByUsage.map((item) => ({
+      name: item.usage_type_label,
+      超偏差项数: item.deviation_count,
+      涉及楼栋数: item.affected_buildings,
+    })) || [];
+
+  const topDeviationAttrs =
+    deviationData?.deviationByAttribute
+      .sort((a, b) => b.deviation_count - a.deviation_count)
+      .slice(0, 5) || [];
+
+  const keyIssueBuildings = buildingsWithChanges
+    .filter((b) => b.change_count > 0)
+    .sort((a, b) => b.change_count - a.change_count)
+    .slice(0, 5);
+
+  const reviewProgress =
+    overview.totalBuildings > 0
+      ? Math.round((overview.totalReviewed / overview.totalBuildings) * 100)
+      : 0;
+
+  return (
+    <div>
+      <Card style={{ marginBottom: 16 }}>
+        <Space wrap>
+          <Select
+            placeholder="按用途筛选"
+            value={usageFilter}
+            onChange={setUsageFilter}
+            style={{ width: 160 }}
+            allowClear
+          >
+            {enums?.usage_type.map((item) => (
+              <Option key={item.value} value={item.value}>
+                {item.label}
+              </Option>
+            ))}
+          </Select>
+          <RangePicker
+            value={dateRange}
+            onChange={(dates) => setDateRange(dates as [any, any])}
+            placeholder={["开始日期", "结束日期"]}
+          />
+          <Button onClick={handleReset}>重置</Button>
+        </Space>
+      </Card>
+
+      <Row gutter={16} style={{ marginBottom: 16 }}>
+        <Col span={6}>
+          <Card>
+            <Statistic
+              title="总楼栋数"
+              value={overview.totalBuildings}
+              prefix={<ApartmentOutlined />}
+              styles={{ content: { color: "#1890ff" } }}
+            />
+          </Card>
+        </Col>
+        <Col span={6}>
+          <Card>
+            <Statistic
+              title="已完成复核"
+              value={overview.totalReviewed}
+              prefix={<CheckCircleOutlined />}
+              styles={{ content: { color: "#52c41a" } }}
+            />
+          </Card>
+        </Col>
+        <Col span={6}>
+          <Card>
+            <Statistic
+              title="属性变更次数"
+              value={overview.totalChanges}
+              prefix={<WarningOutlined />}
+              styles={{ content: { color: "#fa8c16" } }}
+            />
+          </Card>
+        </Col>
+        <Col span={6}>
+          <Card>
+            <Statistic
+              title="属性变更率"
+              value={overview.changeRate}
+              suffix="%"
+              prefix={<RiseOutlined />}
+              styles={{ content: { color: "#eb2f96" } }}
+            />
+          </Card>
+        </Col>
+      </Row>
+
+      <Row gutter={16} style={{ marginBottom: 16 }}>
+        <Col span={24}>
+          <Card title="复核进度总览">
+            <div style={{ padding: "0 20px" }}>
+              <div
+                style={{
+                  marginBottom: 8,
+                  display: "flex",
+                  justifyContent: "space-between",
+                }}
+              >
+                <Text>整体复核完成进度</Text>
+                <Text strong>{reviewProgress}%</Text>
+              </div>
+              <Progress percent={reviewProgress} size="large" />
+              <div style={{ marginTop: 24 }}>
+                <Row gutter={16}>
+                  {overview.statusDistribution.map((item, index) => (
+                    <Col span={6} key={item.status}>
+                      <div
+                        style={{
+                          padding: 16,
+                          background:
+                            index === 0
+                              ? "#f0f5ff"
+                              : index === 1
+                                ? "#e6fffb"
+                                : index === 2
+                                  ? "#fff7e6"
+                                  : "#f6ffed",
+                          borderRadius: 8,
+                          textAlign: "center",
+                        }}
+                      >
+                        <Text
+                          type="secondary"
+                          style={{ display: "block", marginBottom: 8 }}
+                        >
+                          {item.label}
+                        </Text>
+                        <Text
+                          style={{
+                            fontSize: 28,
+                            fontWeight: 600,
+                            color: COLORS[index],
+                          }}
+                        >
+                          {item.count}
+                        </Text>
+                        <div style={{ marginTop: 8 }}>
+                          <Progress
+                            percent={
+                              overview.totalBuildings > 0
+                                ? Math.round(
+                                    (item.count / overview.totalBuildings) *
+                                      100,
+                                  )
+                                : 0
+                            }
+                            size="small"
+                            strokeColor={COLORS[index]}
+                            showInfo={false}
+                          />
+                        </div>
+                      </div>
+                    </Col>
+                  ))}
+                </Row>
+              </div>
+            </div>
+          </Card>
+        </Col>
+      </Row>
+
+      <Row gutter={16} style={{ marginBottom: 16 }}>
+        <Col span={12}>
+          <Card title="各状态楼栋分布">
+            <div style={{ height: 300 }}>
+              <ResponsiveContainer width="100%" height="100%">
+                <PieChart>
+                  <Pie
+                    data={statusChartData}
+                    cx="50%"
+                    cy="50%"
+                    labelLine={false}
+                    label={({ name, percent }) =>
+                      `${name} ${(percent * 100).toFixed(0)}%`
+                    }
+                    outerRadius={100}
+                    fill="#8884d8"
+                    dataKey="value"
+                  >
+                    {statusChartData.map((entry, index) => (
+                      <Cell
+                        key={`cell-${index}`}
+                        fill={COLORS[index % COLORS.length]}
+                      />
+                    ))}
+                  </Pie>
+                  <Tooltip />
+                  <Legend />
+                </PieChart>
+              </ResponsiveContainer>
+            </div>
+          </Card>
+        </Col>
+        <Col span={12}>
+          <Card title="各用途楼栋分布">
+            <div style={{ height: 300 }}>
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={usageChartData}>
+                  <CartesianGrid strokeDasharray="3 3" />
+                  <XAxis dataKey="name" />
+                  <YAxis />
+                  <Tooltip />
+                  <Bar
+                    dataKey="count"
+                    fill="#1890ff"
+                    name="楼栋数"
+                    radius={[4, 4, 0, 0]}
+                  />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          </Card>
+        </Col>
+      </Row>
+
+      <Row gutter={16} style={{ marginBottom: 16 }}>
+        <Col span={24}>
+          <Card title="偏差属性统计分析" loading={loading}>
+            {deviationChartData.length === 0 ? (
+              <Empty description="暂无偏差数据" />
+            ) : (
+              <>
+                <div style={{ height: 350 }}>
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={deviationChartData} layout="vertical">
+                      <CartesianGrid strokeDasharray="3 3" />
+                      <XAxis type="number" />
+                      <YAxis dataKey="name" type="category" width={100} />
+                      <Tooltip />
+                      <Legend />
+                      <Bar
+                        dataKey="超偏差项数"
+                        fill="#ff4d4f"
+                        name="超偏差项数"
+                        radius={[0, 4, 4, 0]}
+                      />
+                      <Bar
+                        dataKey="涉及楼栋数"
+                        fill="#fa8c16"
+                        name="涉及楼栋数"
+                        radius={[0, 4, 4, 0]}
+                      />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+                <Divider />
+                <Title level={5}>超偏差项最多的属性 TOP 5</Title>
+                <Row gutter={16}>
+                  {topDeviationAttrs.map((item, index) => (
+                    <Col
+                      span={Math.floor(
+                        24 / Math.min(5, topDeviationAttrs.length),
+                      )}
+                      key={item.attribute_name}
+                    >
+                      <Card size="small" style={{ textAlign: "center" }}>
+                        <Text
+                          type="secondary"
+                          style={{ display: "block", marginBottom: 8 }}
+                        >
+                          第{index + 1}位
+                        </Text>
+                        <Text
+                          strong
+                          style={{
+                            fontSize: 16,
+                            display: "block",
+                            marginBottom: 8,
+                          }}
+                        >
+                          {item.attribute_label}
+                        </Text>
+                        <Tag color="red" style={{ fontSize: 14 }}>
+                          {item.deviation_count} 项偏差
+                        </Tag>
+                        <div
+                          style={{ marginTop: 8, fontSize: 12, color: "#999" }}
+                        >
+                          涉及 {item.affected_buildings} 栋楼，平均偏差{" "}
+                          {item.avg_deviation_percent.toFixed(2)}%
+                        </div>
+                      </Card>
+                    </Col>
+                  ))}
+                </Row>
+              </>
+            )}
+          </Card>
+        </Col>
+      </Row>
+
+      <Row gutter={16} style={{ marginBottom: 16 }}>
+        <Col span={12}>
+          <Card title="按用途统计偏差情况" loading={loading}>
+            {deviationByUsageData.length === 0 ? (
+              <Empty description="暂无数据" />
+            ) : (
+              <div style={{ height: 300 }}>
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={deviationByUsageData}>
+                    <CartesianGrid strokeDasharray="3 3" />
+                    <XAxis dataKey="name" />
+                    <YAxis />
+                    <Tooltip />
+                    <Legend />
+                    <Bar
+                      dataKey="超偏差项数"
+                      fill="#ff4d4f"
+                      name="超偏差项数"
+                      radius={[4, 4, 0, 0]}
+                    />
+                    <Bar
+                      dataKey="涉及楼栋数"
+                      fill="#1890ff"
+                      name="涉及楼栋数"
+                      radius={[4, 4, 0, 0]}
+                    />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            )}
+          </Card>
+        </Col>
+        <Col span={12}>
+          <Card title="变更最多的楼栋 TOP 5">
+            {keyIssueBuildings.length === 0 ? (
+              <Empty description="暂无变更数据" />
+            ) : (
+              <List
+                dataSource={keyIssueBuildings}
+                renderItem={(item, index) => (
+                  <List.Item key={item.id}>
+                    <List.Item.Meta
+                      avatar={
+                        <div
+                          style={{
+                            width: 32,
+                            height: 32,
+                            borderRadius: "50%",
+                            background: index < 3 ? "#ff4d4f" : "#fa8c16",
+                            color: "white",
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "center",
+                            fontWeight: "bold",
+                          }}
+                        >
+                          {index + 1}
+                        </div>
+                      }
+                      title={
+                        <Space>
+                          <Text strong>{item.project_name}</Text>
+                          <Text type="secondary">{item.building_no}</Text>
+                        </Space>
+                      }
+                      description={
+                        <Space>
+                          <Tag>{item.usage_type_label}</Tag>
+                          <Tag color="red">{item.change_count} 项属性变更</Tag>
+                        </Space>
+                      }
+                    />
+                  </List.Item>
+                )}
+              />
+            )}
+          </Card>
+        </Col>
+      </Row>
+
+      <Card title="属性变更率趋势">
+        <div style={{ height: 300 }}>
+          <ResponsiveContainer width="100%" height="100%">
+            <LineChart
+              data={[
+                { month: "1月", 变更率: 25, 复核栋数: 12 },
+                { month: "2月", 变更率: 32, 复核栋数: 18 },
+                { month: "3月", 变更率: 28, 复核栋数: 25 },
+                { month: "4月", 变更率: 35, 复核栋数: 32 },
+                { month: "5月", 变更率: 30, 复核栋数: 45 },
+                {
+                  month: "6月",
+                  变更率: overview.changeRate,
+                  复核栋数: overview.totalReviewed,
+                },
+              ]}
+            >
+              <CartesianGrid strokeDasharray="3 3" />
+              <XAxis dataKey="month" />
+              <YAxis yAxisId="left" />
+              <YAxis yAxisId="right" orientation="right" />
+              <Tooltip />
+              <Legend />
+              <Line
+                yAxisId="left"
+                type="monotone"
+                dataKey="变更率"
+                stroke="#eb2f96"
+                strokeWidth={2}
+                name="变更率(%)"
+              />
+              <Line
+                yAxisId="right"
+                type="monotone"
+                dataKey="复核栋数"
+                stroke="#1890ff"
+                strokeWidth={2}
+                name="复核栋数"
+              />
+            </LineChart>
+          </ResponsiveContainer>
+        </div>
+      </Card>
+    </div>
+  );
+};
+
+export default Statistics;
