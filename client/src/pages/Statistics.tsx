@@ -136,14 +136,14 @@ const Statistics = () => {
 
   if (!overview) return <div>加载中...</div>;
 
-  const statusChartData = overview.statusDistribution.map((item) => ({
+  const statusChartData = (overview.statusDistribution || []).map((item) => ({
     name: item.label,
-    value: item.count,
+    value: item.count ?? 0,
   }));
 
-  const usageChartData = overview.usageDistribution.map((item) => ({
+  const usageChartData = (overview.usageDistribution || []).map((item) => ({
     name: item.label,
-    count: item.count,
+    count: item.count ?? 0,
   }));
 
   const deviationChartData =
@@ -151,7 +151,7 @@ const Statistics = () => {
       name: item.attribute_label,
       超偏差项数: item.deviation_count,
       涉及楼栋数: item.affected_buildings,
-      平均偏差: Number(item.avg_deviation_percent.toFixed(2)),
+      平均偏差: Number((item.avg_deviation_percent ?? 0).toFixed(2)),
     })) || [];
 
   const deviationByUsageData =
@@ -172,8 +172,11 @@ const Statistics = () => {
     .slice(0, 5);
 
   const reviewProgress =
-    overview.totalBuildings > 0
-      ? Math.round((overview.totalReviewed / overview.totalBuildings) * 100)
+    (overview.totalBuildings ?? 0) > 0
+      ? Math.round(
+          ((overview.totalReviewed ?? 0) / (overview.totalBuildings ?? 1)) *
+            100,
+        )
       : 0;
 
   return (
@@ -207,7 +210,7 @@ const Statistics = () => {
           <Card>
             <Statistic
               title="总楼栋数"
-              value={overview.totalBuildings}
+              value={overview.totalBuildings ?? 0}
               prefix={<ApartmentOutlined />}
               styles={{ content: { color: "#1890ff" } }}
             />
@@ -217,7 +220,7 @@ const Statistics = () => {
           <Card>
             <Statistic
               title="已完成复核"
-              value={overview.totalReviewed}
+              value={overview.totalReviewed ?? 0}
               prefix={<CheckCircleOutlined />}
               styles={{ content: { color: "#52c41a" } }}
             />
@@ -227,7 +230,7 @@ const Statistics = () => {
           <Card>
             <Statistic
               title="属性变更次数"
-              value={overview.totalChanges}
+              value={overview.totalChanges ?? 0}
               prefix={<WarningOutlined />}
               styles={{ content: { color: "#fa8c16" } }}
             />
@@ -237,7 +240,7 @@ const Statistics = () => {
           <Card>
             <Statistic
               title="属性变更率"
-              value={overview.changeRate}
+              value={overview.changeRate ?? 0}
               suffix="%"
               prefix={<RiseOutlined />}
               styles={{ content: { color: "#eb2f96" } }}
@@ -263,7 +266,7 @@ const Statistics = () => {
               <Progress percent={reviewProgress} size="large" />
               <div style={{ marginTop: 24 }}>
                 <Row gutter={16}>
-                  {overview.statusDistribution.map((item, index) => (
+                  {(overview.statusDistribution || []).map((item, index) => (
                     <Col span={6} key={item.status}>
                       <div
                         style={{
@@ -293,14 +296,15 @@ const Statistics = () => {
                             color: COLORS[index],
                           }}
                         >
-                          {item.count}
+                          {item.count ?? 0}
                         </Text>
                         <div style={{ marginTop: 8 }}>
                           <Progress
                             percent={
-                              overview.totalBuildings > 0
+                              (overview.totalBuildings ?? 0) > 0
                                 ? Math.round(
-                                    (item.count / overview.totalBuildings) *
+                                    ((item.count ?? 0) /
+                                      (overview.totalBuildings ?? 1)) *
                                       100,
                                   )
                                 : 0
@@ -437,8 +441,8 @@ const Statistics = () => {
                         <div
                           style={{ marginTop: 8, fontSize: 12, color: "#999" }}
                         >
-                          涉及 {item.affected_buildings} 栋楼，平均偏差{" "}
-                          {item.avg_deviation_percent.toFixed(2)}%
+                          涉及 {item.affected_buildings ?? 0} 栋楼，平均偏差{" "}
+                          {(item.avg_deviation_percent ?? 0).toFixed(2)}%
                         </div>
                       </Card>
                     </Col>
@@ -542,8 +546,8 @@ const Statistics = () => {
                 { month: "5月", 变更率: 30, 复核栋数: 45 },
                 {
                   month: "6月",
-                  变更率: overview.changeRate,
-                  复核栋数: overview.totalReviewed,
+                  变更率: overview.changeRate ?? 0,
+                  复核栋数: overview.totalReviewed ?? 0,
                 },
               ]}
             >

@@ -392,10 +392,10 @@ const ReviewDetail = () => {
         const color = record.is_key_check === 1 ? "#ff4d4f" : "#52c41a";
         return (
           <span style={{ color, fontWeight: 500 }}>
-            {record.deviation > 0 ? "+" : ""}
-            {record.deviation.toFixed(2)}
-            {record.unit && record.deviation_percent > 0
-              ? ` (${record.deviation_percent.toFixed(2)}%)`
+            {(record.deviation ?? 0) > 0 ? "+" : ""}
+            {(record.deviation ?? 0).toFixed(2)}
+            {record.unit && (record.deviation_percent ?? 0) > 0
+              ? ` (${(record.deviation_percent ?? 0).toFixed(2)}%)`
               : ""}
           </span>
         );
@@ -459,7 +459,7 @@ const ReviewDetail = () => {
       key: "declared_area",
       width: 140,
       render: (v: number) => (
-        <span style={{ fontWeight: 500 }}>{v?.toFixed(2)}</span>
+        <span style={{ fontWeight: 500 }}>{(v ?? 0).toFixed(2)}</span>
       ),
     },
     {
@@ -469,7 +469,7 @@ const ReviewDetail = () => {
       render: (_: any, record: ApartmentReview) =>
         isEditable ? (
           <InputNumber
-            defaultValue={record.measured_area || undefined}
+            defaultValue={record.measured_area ?? undefined}
             onBlur={(e) => handleApartmentChange(record, e.target.value)}
             style={{ width: "100%" }}
             placeholder="请输入实测面积"
@@ -477,7 +477,11 @@ const ReviewDetail = () => {
             min={0}
           />
         ) : (
-          <span>{record.measured_area?.toFixed(2) || "-"}</span>
+          <span>
+            {record.measured_area != null
+              ? (record.measured_area ?? 0).toFixed(2)
+              : "-"}
+          </span>
         ),
     },
     {
@@ -489,8 +493,9 @@ const ReviewDetail = () => {
         const color = record.is_key_check === 1 ? "#ff4d4f" : "#52c41a";
         return (
           <span style={{ color, fontWeight: 500 }}>
-            {record.deviation > 0 ? "+" : ""}
-            {record.deviation.toFixed(2)} ({record.deviation_percent.toFixed(2)}
+            {(record.deviation ?? 0) > 0 ? "+" : ""}
+            {(record.deviation ?? 0).toFixed(2)} (
+            {(record.deviation_percent ?? 0).toFixed(2)}
             %)
           </span>
         );
@@ -526,19 +531,21 @@ const ReviewDetail = () => {
     },
   ];
 
-  const { Option } = Select;
   if (!data) return <div>加载中...</div>;
 
   const keyIssueCount =
-    data.items.filter((i) => i.is_key_check === 1 && i.status !== "approved")
-      .length +
-    data.apartments.filter(
+    (data.items || []).filter(
+      (i) => i.is_key_check === 1 && i.status !== "approved",
+    ).length +
+    (data.apartments || []).filter(
       (a) => a.is_key_check === 1 && a.status !== "approved",
     ).length;
-  const signedCount = data.signatures.filter(
+  const signedCount = (data.signatures || []).filter(
     (s) => s.status === "signed",
   ).length;
-  const completedItems = data.items.filter((i) => i.measured_value).length;
+  const completedItems = (data.items || []).filter(
+    (i) => i.measured_value,
+  ).length;
 
   const tabItems = [
     {
@@ -556,21 +563,21 @@ const ReviewDetail = () => {
           )}
           <Table
             columns={attributeColumns}
-            dataSource={data.items}
+            dataSource={data.items || []}
             rowKey="id"
             pagination={false}
           />
         </>
       ),
     },
-    data.record.usage_type === "residential"
+    data.record?.usage_type === "residential"
       ? {
           key: "apartments",
-          label: `套型核对 (${data.apartments.length}套)`,
+          label: `套型核对 (${(data.apartments || []).length}套)`,
           children: (
             <Table
               columns={apartmentColumns}
-              dataSource={data.apartments}
+              dataSource={data.apartments || []}
               rowKey="id"
               pagination={{
                 pageSize: 10,
@@ -583,10 +590,10 @@ const ReviewDetail = () => {
       : null,
     {
       key: "signatures",
-      label: `专业签署 (${signedCount}/${data.signatures.length})`,
+      label: `专业签署 (${signedCount}/${(data.signatures || []).length})`,
       children: (
         <Row gutter={16}>
-          {data.signatures.map((sig) => (
+          {(data.signatures || []).map((sig) => (
             <Col span={8} key={sig.id}>
               <Card
                 title={`${sig.profession_label}专业`}
@@ -748,8 +755,8 @@ const ReviewDetail = () => {
                 onClick={handleSubmit}
                 disabled={
                   keyIssueCount > 0 ||
-                  signedCount < data.signatures.length ||
-                  completedItems < data.items.length
+                  signedCount < (data.signatures || []).length ||
+                  completedItems < (data.items || []).length
                 }
               >
                 提交复核
@@ -786,11 +793,11 @@ const ReviewDetail = () => {
           <Card size="small">
             <Statistic
               title="需复核属性"
-              value={`${completedItems}/${data.items.length}`}
+              value={`${completedItems}/${(data.items || []).length}`}
               styles={{
                 content: {
                   color:
-                    completedItems === data.items.length
+                    completedItems === (data.items || []).length
                       ? "#52c41a"
                       : "#1890ff",
                 },
@@ -813,11 +820,11 @@ const ReviewDetail = () => {
           <Card size="small">
             <Statistic
               title="专业签署"
-              value={`${signedCount}/${data.signatures.length}`}
+              value={`${signedCount}/${(data.signatures || []).length}`}
               styles={{
                 content: {
                   color:
-                    signedCount === data.signatures.length
+                    signedCount === (data.signatures || []).length
                       ? "#52c41a"
                       : "#fa8c16",
                 },
