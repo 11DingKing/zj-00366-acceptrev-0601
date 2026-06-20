@@ -5,6 +5,7 @@ import MainLayout from './layouts/MainLayout';
 import BuildingList from './pages/BuildingList';
 import ReviewDetail from './pages/ReviewDetail';
 import Statistics from './pages/Statistics';
+import RectificationList from './pages/RectificationList';
 
 function App() {
   return (
@@ -21,6 +22,7 @@ function App() {
               <Route index element={<Navigate to="/buildings" replace />} />
               <Route path="buildings" element={<BuildingList />} />
               <Route path="review/:reviewId" element={<ReviewDetail />} />
+              <Route path="rectification" element={<RectificationList />} />
               <Route path="statistics" element={<Statistics />} />
             </Route>
           </Routes>

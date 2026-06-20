@@ -37,12 +37,17 @@ import {
   RiseOutlined,
   ApartmentOutlined,
   CheckCircleOutlined,
+  ToolOutlined,
+  SyncOutlined,
 } from "@ant-design/icons";
-import { statsApi, buildingApi } from "../services/api";
+import { statsApi, buildingApi, rectificationApi } from "../services/api";
 import type {
   StatsOverviewResponse,
   DeviationStatsResponse,
   EnumOptionsResponse,
+  RectificationRoundtripsResponse,
+  RectificationUnitStat,
+  RectificationEfficiencyStat,
 } from "../types";
 import dayjs from "dayjs";
 
@@ -68,6 +73,12 @@ const Statistics = () => {
   const [usageFilter, setUsageFilter] = useState<string | undefined>();
   const [dateRange, setDateRange] = useState<[any, any] | null>(null);
   const [buildingsWithChanges, setBuildingsWithChanges] = useState<any[]>([]);
+  const [roundtrips, setRoundtrips] =
+    useState<RectificationRoundtripsResponse | null>(null);
+  const [unitStats, setUnitStats] = useState<RectificationUnitStat[]>([]);
+  const [efficiencyStats, setEfficiencyStats] = useState<
+    RectificationEfficiencyStat[]
+  >([]);
 
   const fetchEnums = async () => {
     try {
@@ -82,6 +93,34 @@ const Statistics = () => {
     try {
       const res = (await statsApi.getOverview()) as StatsOverviewResponse;
       setOverview(res);
+    } catch (error: any) {
+      message.error(error.message);
+    }
+  };
+
+  const fetchRoundtrips = async () => {
+    try {
+      const res =
+        (await statsApi.getRectificationRoundtrips()) as RectificationRoundtripsResponse;
+      setRoundtrips(res);
+    } catch (error: any) {
+      message.error(error.message);
+    }
+  };
+
+  const fetchUnitStats = async () => {
+    try {
+      const res = await rectificationApi.getUnitStats();
+      setUnitStats(res.list || []);
+    } catch (error: any) {
+      message.error(error.message);
+    }
+  };
+
+  const fetchEfficiencyStats = async () => {
+    try {
+      const res = await rectificationApi.getEfficiencyStats();
+      setEfficiencyStats(res.byProfession || []);
     } catch (error: any) {
       message.error(error.message);
     }
@@ -122,6 +161,9 @@ const Statistics = () => {
   useEffect(() => {
     fetchEnums();
     fetchOverview();
+    fetchRoundtrips();
+    fetchUnitStats();
+    fetchEfficiencyStats();
   }, []);
 
   useEffect(() => {
@@ -178,6 +220,89 @@ const Statistics = () => {
             100,
         )
       : 0;
+
+  const rectStats = overview.rectification ?? {
+    totalTasks: 0,
+    approvedTasks: 0,
+    pendingTasks: 0,
+    overdueTasks: 0,
+  };
+
+  const professionRoundtripData = (roundtrips?.byProfession || []).map(
+    (item) => ({
+      name: item.profession_label,
+      往返总次数: item.total_rounds,
+      退回整改次数: item.rejected_rounds,
+      通过数: item.approved_count,
+    }),
+  );
+
+  const topRepeatAttrs = (roundtrips?.byAttribute || [])
+    .slice()
+    .sort((a, b) => b.total_rounds - a.total_rounds)
+    .slice(0, 5);
+
+  const professionColumns = [
+    {
+      title: "专业",
+      dataIndex: "profession_label",
+      key: "profession",
+    },
+    {
+      title: "整改项数",
+      dataIndex: "task_count",
+      key: "task_count",
+      sorter: (a: any, b: any) => a.task_count - b.task_count,
+    },
+    {
+      title: "往返总次数",
+      dataIndex: "total_rounds",
+      key: "total_rounds",
+      sorter: (a: any, b: any) => a.total_rounds - b.total_rounds,
+      render: (v: number) => (
+        <Text strong style={{ color: v > 2 ? "#ff4d4f" : undefined }}>
+          {v}
+        </Text>
+      ),
+    },
+    {
+      title: "最大往返",
+      dataIndex: "max_round",
+      key: "max_round",
+    },
+    {
+      title: "平均往返",
+      dataIndex: "avg_round",
+      key: "avg_round",
+      render: (v: number) => Number(v ?? 0).toFixed(2),
+    },
+    {
+      title: "退回次数",
+      dataIndex: "rejected_rounds",
+      key: "rejected_rounds",
+      render: (v: number) => (v > 0 ? <Tag color="orange">{v}</Tag> : v),
+    },
+    {
+      title: "已通过",
+      dataIndex: "approved_count",
+      key: "approved_count",
+      render: (v: number) => (
+        <Tag color={v > 0 ? "success" : "default"}>{v}</Tag>
+      ),
+    },
+    {
+      title: "待处理",
+      dataIndex: "pending_count",
+      key: "pending_count",
+    },
+    {
+      title: "超期",
+      dataIndex: "overdue_count",
+      key: "overdue_count",
+      render: (v: number) =>
+        v > 0 ? <Tag color="red">{v}</Tag> : <Tag>0</Tag>,
+    },
+  ];
 
   return (
     <div>
@@ -529,6 +654,256 @@ const Statistics = () => {
                   </List.Item>
                 )}
               />
+            )}
+          </Card>
+        </Col>
+      </Row>
+
+      <Card
+        title={
+          <Space>
+            <ToolOutlined />
+            <span>整改闭环总览</span>
+          </Space>
+        }
+        style={{ marginBottom: 16 }}
+      >
+        <Row gutter={16}>
+          <Col span={6}>
+            <Statistic
+              title="整改任务总数"
+              value={rectStats.totalTasks}
+              prefix={<SyncOutlined />}
+              styles={{ content: { color: "#1890ff" } }}
+            />
+          </Col>
+          <Col span={6}>
+            <Statistic
+              title="已通过"
+              value={rectStats.approvedTasks}
+              prefix={<CheckCircleOutlined />}
+              styles={{ content: { color: "#52c41a" } }}
+            />
+          </Col>
+          <Col span={6}>
+            <Statistic
+              title="待处理"
+              value={rectStats.pendingTasks}
+              prefix={<ToolOutlined />}
+              styles={{ content: { color: "#fa8c16" } }}
+            />
+          </Col>
+          <Col span={6}>
+            <Statistic
+              title="超期未整改"
+              value={rectStats.overdueTasks}
+              prefix={<WarningOutlined />}
+              valueStyle={{
+                color: rectStats.overdueTasks > 0 ? "#ff4d4f" : undefined,
+              }}
+              styles={{ content: { color: "#ff4d4f" } }}
+            />
+          </Col>
+        </Row>
+      </Card>
+
+      <Row gutter={16} style={{ marginBottom: 16 }}>
+        <Col span={24}>
+          <Card title="各专业整改往返次数（看哪个环节反复最多）">
+            {professionRoundtripData.length === 0 ? (
+              <Empty description="暂无整改往返数据" />
+            ) : (
+              <>
+                <div style={{ height: 300, marginBottom: 16 }}>
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={professionRoundtripData}>
+                      <CartesianGrid strokeDasharray="3 3" />
+                      <XAxis dataKey="name" />
+                      <YAxis />
+                      <Tooltip />
+                      <Legend />
+                      <Bar
+                        dataKey="往返总次数"
+                        fill="#1890ff"
+                        name="往返总次数"
+                        radius={[4, 4, 0, 0]}
+                      />
+                      <Bar
+                        dataKey="退回整改次数"
+                        fill="#ff4d4f"
+                        name="退回整改次数"
+                        radius={[4, 4, 0, 0]}
+                      />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+                <Table
+                  size="small"
+                  rowKey="profession"
+                  dataSource={roundtrips?.byProfession || []}
+                  columns={professionColumns as any}
+                  pagination={false}
+                />
+              </>
+            )}
+          </Card>
+        </Col>
+      </Row>
+
+      {topRepeatAttrs.length > 0 && (
+        <Card title="反复最多的整改属性 TOP 5" style={{ marginBottom: 16 }}>
+          <Row gutter={16}>
+            {topRepeatAttrs.map((item, index) => (
+              <Col
+                span={Math.floor(24 / Math.min(5, topRepeatAttrs.length))}
+                key={item.attribute_name}
+              >
+                <Card size="small" style={{ textAlign: "center" }}>
+                  <Text
+                    type="secondary"
+                    style={{ display: "block", marginBottom: 8 }}
+                  >
+                    第{index + 1}位
+                  </Text>
+                  <Text
+                    strong
+                    style={{
+                      fontSize: 16,
+                      display: "block",
+                      marginBottom: 8,
+                    }}
+                  >
+                    {item.attribute_label}
+                  </Text>
+                  <Tag color="orange" style={{ fontSize: 14 }}>
+                    {item.total_rounds} 次往返
+                  </Tag>
+                  <div style={{ marginTop: 8, fontSize: 12, color: "#999" }}>
+                    任务 {item.task_count} 项 · 退回 {item.rejected_rounds} 次 ·
+                    通过 {item.approved_count} 项
+                  </div>
+                </Card>
+              </Col>
+            ))}
+          </Row>
+        </Card>
+      )}
+
+      <Row gutter={16} style={{ marginBottom: 16 }}>
+        <Col span={12}>
+          <Card title="各责任单位整改情况">
+            {unitStats.length === 0 ? (
+              <Empty description="暂无责任单位数据" />
+            ) : (
+              <List
+                dataSource={unitStats.slice(0, 5)}
+                renderItem={(item, index) => (
+                  <List.Item key={item.responsible_unit}>
+                    <List.Item.Meta
+                      avatar={
+                        <div
+                          style={{
+                            width: 32,
+                            height: 32,
+                            borderRadius: "50%",
+                            background: index < 3 ? "#fa8c16" : "#bfbfbf",
+                            color: "white",
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "center",
+                            fontWeight: "bold",
+                          }}
+                        >
+                          {index + 1}
+                        </div>
+                      }
+                      title={
+                        <Space>
+                          <Text strong>{item.responsible_unit}</Text>
+                          <Tag color="blue">{item.task_count} 项任务</Tag>
+                        </Space>
+                      }
+                      description={
+                        <Space>
+                          <Tag color="green">通过 {item.approved_count}</Tag>
+                          <Tag color="orange">待处理 {item.pending_count}</Tag>
+                          {item.overdue_count > 0 && (
+                            <Tag color="red">超期 {item.overdue_count}</Tag>
+                          )}
+                          <Text type="secondary">
+                            平均往返 {Number(item.avg_rounds || 0).toFixed(1)}{" "}
+                            次
+                          </Text>
+                        </Space>
+                      }
+                    />
+                  </List.Item>
+                )}
+              />
+            )}
+          </Card>
+        </Col>
+        <Col span={12}>
+          <Card title="各专业整改时效分析">
+            {efficiencyStats.length === 0 ? (
+              <Empty description="暂无效能数据" />
+            ) : (
+              <>
+                <div style={{ height: 250, marginBottom: 16 }}>
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart
+                      data={efficiencyStats.map((s) => ({
+                        name: s.profession_label,
+                        平均整改天数: Number(
+                          (s.avg_rectify_days || 0).toFixed(1),
+                        ),
+                        平均总周期: Number((s.avg_total_days || 0).toFixed(1)),
+                      }))}
+                    >
+                      <CartesianGrid strokeDasharray="3 3" />
+                      <XAxis dataKey="name" />
+                      <YAxis />
+                      <Tooltip />
+                      <Legend />
+                      <Bar
+                        dataKey="平均整改天数"
+                        fill="#52c41a"
+                        name="平均整改天数"
+                        radius={[4, 4, 0, 0]}
+                      />
+                      <Bar
+                        dataKey="平均总周期"
+                        fill="#1890ff"
+                        name="平均总周期(天)"
+                        radius={[4, 4, 0, 0]}
+                      />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+                <List size="small">
+                  {efficiencyStats.map((item) => (
+                    <List.Item key={item.profession}>
+                      <List.Item.Meta
+                        title={item.profession_label}
+                        description={
+                          <Space>
+                            <Text type="secondary">
+                              整改 {item.task_count} 项
+                            </Text>
+                            <Text type="secondary">
+                              通过 {item.approved_count} 项
+                            </Text>
+                            <Text type="secondary">
+                              平均整改{" "}
+                              {Number(item.avg_rectify_days || 0).toFixed(1)} 天
+                            </Text>
+                          </Space>
+                        }
+                      />
+                    </List.Item>
+                  ))}
+                </List>
+              </>
             )}
           </Card>
         </Col>

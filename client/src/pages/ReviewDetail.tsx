@@ -22,6 +22,12 @@ import {
   Divider,
   List,
   Typography,
+  DatePicker,
+  Radio,
+  Badge,
+  Tooltip,
+  Drawer,
+  Empty,
 } from "antd";
 import {
   ArrowLeftOutlined,
@@ -33,9 +39,19 @@ import {
   SendOutlined,
   RollbackOutlined,
   RedoOutlined,
+  ToolOutlined,
+  SafetyCertificateOutlined,
+  ThunderboltOutlined,
+  FileTextOutlined,
 } from "@ant-design/icons";
+import dayjs from "dayjs";
 import { useNavigate, useParams } from "react-router-dom";
-import { reviewApi, settingsApi, buildingApi } from "../services/api";
+import {
+  reviewApi,
+  settingsApi,
+  buildingApi,
+  rectificationApi,
+} from "../services/api";
 import type {
   ReviewDetailResponse,
   ReviewItem,
@@ -43,8 +59,10 @@ import type {
   ProfessionalSignature,
   ReviewSetting,
   ChangeLog,
+  RectificationTask,
+  RectificationReleaseCheckResponse,
+  RectificationLog,
 } from "../types";
-
 const { Title, Text } = Typography;
 const { TextArea } = Input;
 
@@ -60,6 +78,22 @@ const ReviewDetail = () => {
   const [signForm] = Form.useForm();
   const [remarkMap, setRemarkMap] = useState<Record<string, string>>({});
   const [changeLogs, setChangeLogs] = useState<ChangeLog[]>([]);
+  const [releaseCheck, setReleaseCheck] =
+    useState<RectificationReleaseCheckResponse | null>(null);
+  const [dispatchModalVisible, setDispatchModalVisible] = useState(false);
+  const [backfillModalVisible, setBackfillModalVisible] = useState(false);
+  const [verifyModalVisible, setVerifyModalVisible] = useState(false);
+  const [dispatchAllModalVisible, setDispatchAllModalVisible] = useState(false);
+  const [currentTask, setCurrentTask] = useState<RectificationTask | null>(
+    null,
+  );
+  const [logDrawerVisible, setLogDrawerVisible] = useState(false);
+  const [rectLogs, setRectLogs] = useState<RectificationLog[]>([]);
+  const [logLoading, setLogLoading] = useState(false);
+  const [dispatchForm] = Form.useForm();
+  const [backfillForm] = Form.useForm();
+  const [verifyForm] = Form.useForm();
+  const [dispatchAllForm] = Form.useForm();
 
   const fetchData = async () => {
     if (!reviewId) return;
@@ -73,6 +107,20 @@ const ReviewDetail = () => {
           res.record.building_id,
         )) as ChangeLog[];
         setChangeLogs(logs);
+      }
+
+      if (
+        res.record.status === "rectifying" ||
+        res.rectificationTasks?.length
+      ) {
+        try {
+          const rc = await rectificationApi.releaseCheck(reviewId);
+          setReleaseCheck(rc);
+        } catch {
+          setReleaseCheck(null);
+        }
+      } else {
+        setReleaseCheck(null);
       }
     } catch (error: any) {
       message.error(error.message);
@@ -257,12 +305,311 @@ const ReviewDetail = () => {
     if (!reviewId) return;
     try {
       await reviewApi.restart(reviewId);
-      message.success("已恢复复核状态");
+      message.success("整改全部通过，已放行继续多专业会签");
       fetchData();
     } catch (error: any) {
       message.error(error.message);
     }
   };
+
+  const rectTasks = data?.rectificationTasks || [];
+  const overdueTasks = rectTasks.filter(
+    (t) => t.overdue === 1 && t.status !== "approved",
+  );
+  const approvedTaskCount = rectTasks.filter(
+    (t) => t.status === "approved",
+  ).length;
+
+  const PROFESSION_OPTIONS = [
+    { value: "architecture", label: "建筑专业" },
+    { value: "structure", label: "结构专业" },
+    { value: "fire", label: "消防专业" },
+  ];
+
+  const openDispatch = (task: RectificationTask) => {
+    setCurrentTask(task);
+    dispatchForm.setFieldsValue({
+      responsible_unit: task.responsible_unit || "",
+      profession: task.profession || "architecture",
+      deadline: task.deadline ? dayjs(task.deadline) : undefined,
+    });
+    setDispatchModalVisible(true);
+  };
+
+  const handleDispatchSubmit = async (values: {
+    responsible_unit: string;
+    profession: string;
+    deadline: dayjs.Dayjs;
+  }) => {
+    if (!currentTask) return;
+    try {
+      await rectificationApi.dispatch(currentTask.id, {
+        responsible_unit: values.responsible_unit,
+        profession: values.profession,
+        deadline: values.deadline.format("YYYY-MM-DD"),
+      });
+      message.success("已派单给责任单位");
+      setDispatchModalVisible(false);
+      fetchData();
+    } catch (error: any) {
+      message.error(error.message);
+    }
+  };
+
+  const openBackfill = (task: RectificationTask) => {
+    setCurrentTask(task);
+    backfillForm.setFieldsValue({
+      rectification_result: task.rectification_result || "",
+    });
+    setBackfillModalVisible(true);
+  };
+
+  const handleBackfillSubmit = async (values: {
+    rectification_result: string;
+  }) => {
+    if (!currentTask) return;
+    try {
+      await rectificationApi.backfill(currentTask.id, {
+        rectification_result: values.rectification_result,
+      });
+      message.success("整改情况已回填，待核验");
+      setBackfillModalVisible(false);
+      fetchData();
+    } catch (error: any) {
+      message.error(error.message);
+    }
+  };
+
+  const openVerify = (task: RectificationTask) => {
+    setCurrentTask(task);
+    verifyForm.setFieldsValue({
+      remeasured_value: task.measured_value || task.declared_value,
+      decision: "approved",
+      verify_opinion: "",
+      verifier: "",
+    });
+    setVerifyModalVisible(true);
+  };
+
+  const openTaskLogs = async (task: RectificationTask) => {
+    setCurrentTask(task);
+    setLogDrawerVisible(true);
+    setLogLoading(true);
+    try {
+      const res = await rectificationApi.getTaskLogs(task.id);
+      setRectLogs(res.list || []);
+    } catch (e: any) {
+      message.error(e.message);
+    } finally {
+      setLogLoading(false);
+    }
+  };
+
+  const handleVerifySubmit = async (values: {
+    remeasured_value: string;
+    decision: "approved" | "rejected";
+    verify_opinion?: string;
+    verifier?: string;
+  }) => {
+    if (!currentTask) return;
+    try {
+      const res = await rectificationApi.verify(currentTask.id, values);
+      if (res.finalApproved) {
+        message.success("复测通过，整改项已核准");
+      } else if (res.recompare) {
+        message.warning(
+          `复测仍超偏差（${res.recompare.deviationPercent.toFixed(
+            2,
+          )}%），已退回整改（第 ${res.task.round} 轮）`,
+        );
+      } else {
+        message.info("已退回整改");
+      }
+      setVerifyModalVisible(false);
+      fetchData();
+    } catch (error: any) {
+      message.error(error.message);
+    }
+  };
+
+  const handleDispatchAllSubmit = async (values: {
+    responsible_unit: string;
+    deadline: dayjs.Dayjs;
+  }) => {
+    if (!reviewId) return;
+    try {
+      const res = await rectificationApi.dispatchAll(reviewId, {
+        responsible_unit: values.responsible_unit,
+        deadline: values.deadline.format("YYYY-MM-DD"),
+      });
+      message.success(`已批量派单 ${res.count} 项`);
+      setDispatchAllModalVisible(false);
+      dispatchAllForm.resetFields();
+      fetchData();
+    } catch (error: any) {
+      message.error(error.message);
+    }
+  };
+
+  const getRectStatusTag = (task: RectificationTask) => {
+    if (task.status === "approved")
+      return (
+        <Tag color="green" icon={<CheckCircleOutlined />}>
+          整改通过
+        </Tag>
+      );
+    if (task.overdue === 1)
+      return (
+        <Tooltip title={`已超期 ${task.days_overdue} 天`}>
+          <Tag color="red" icon={<WarningOutlined />}>
+            超期·{task.status}
+          </Tag>
+        </Tooltip>
+      );
+    const map: Record<string, { color: string; text: string }> = {
+      pending: { color: "default", text: "待派单" },
+      assigned: { color: "blue", text: "待整改" },
+      rectified: { color: "orange", text: "待核验" },
+    };
+    const cfg = map[task.status] || { color: "default", text: task.status };
+    return <Tag color={cfg.color}>{cfg.text}</Tag>;
+  };
+
+  const rectificationColumns = [
+    {
+      title: "属性 / 专业",
+      key: "attr",
+      width: 150,
+      render: (_: any, t: RectificationTask) => (
+        <div>
+          <div style={{ fontWeight: 500 }}>{t.attribute_label}</div>
+          <Tag color="purple" style={{ marginTop: 2 }}>
+            {t.profession_label}
+          </Tag>
+        </div>
+      ),
+    },
+    {
+      title: "申报值",
+      dataIndex: "declared_value",
+      key: "declared_value",
+      width: 100,
+    },
+    {
+      title: "整改后实测值",
+      key: "measured",
+      width: 120,
+      render: (_: any, t: RectificationTask) => t.measured_value || "-",
+    },
+    {
+      title: "偏差%",
+      key: "dev",
+      width: 90,
+      render: (_: any, t: RectificationTask) =>
+        t.deviation_percent != null
+          ? `${Number(t.deviation_percent).toFixed(2)}%`
+          : "-",
+    },
+    {
+      title: "责任单位",
+      key: "unit",
+      width: 130,
+      render: (_: any, t: RectificationTask) => t.responsible_unit || "-",
+    },
+    {
+      title: "整改期限",
+      key: "deadline",
+      width: 120,
+      render: (_: any, t: RectificationTask) => t.deadline || "-",
+    },
+    {
+      title: "往返",
+      key: "round",
+      width: 70,
+      render: (_: any, t: RectificationTask) => (
+        <Badge
+          count={t.round}
+          style={{
+            backgroundColor: t.round > 1 ? "#ff4d4f" : "#bfbfbf",
+          }}
+        />
+      ),
+    },
+    {
+      title: "状态",
+      key: "status",
+      width: 110,
+      render: (_: any, t: RectificationTask) => getRectStatusTag(t),
+    },
+    {
+      title: "整改情况 / 核验意见",
+      key: "result",
+      width: 220,
+      render: (_: any, t: RectificationTask) => (
+        <div style={{ fontSize: 12 }}>
+          {t.rectification_result && (
+            <div>
+              <Text type="secondary">整改：</Text>
+              {t.rectification_result}
+            </div>
+          )}
+          {t.verify_opinion && (
+            <div>
+              <Text type="secondary">核验：</Text>
+              {t.verify_opinion}
+            </div>
+          )}
+          {!t.rectification_result && !t.verify_opinion && "-"}
+        </div>
+      ),
+    },
+    {
+      title: "操作",
+      key: "action",
+      width: 160,
+      fixed: "right" as const,
+      render: (_: any, t: RectificationTask) => (
+        <Space size={4}>
+          {t.status !== "approved" && t.status === "pending" && (
+            <Button
+              size="small"
+              icon={<ToolOutlined />}
+              onClick={() => openDispatch(t)}
+            >
+              派单
+            </Button>
+          )}
+          {t.status !== "approved" && t.status === "assigned" && (
+            <Button
+              size="small"
+              type="primary"
+              ghost
+              onClick={() => openBackfill(t)}
+            >
+              回填
+            </Button>
+          )}
+          {t.status !== "approved" && t.status === "rectified" && (
+            <Button
+              size="small"
+              type="primary"
+              icon={<SafetyCertificateOutlined />}
+              onClick={() => openVerify(t)}
+            >
+              核验
+            </Button>
+          )}
+          <Tooltip title="操作日志">
+            <Button
+              size="small"
+              icon={<FileTextOutlined />}
+              onClick={() => openTaskLogs(t)}
+            />
+          </Tooltip>
+        </Space>
+      ),
+    },
+  ];
 
   const getStatusSteps = () => {
     const status = data?.record.status;
@@ -664,6 +1011,110 @@ const ReviewDetail = () => {
         </Row>
       ),
     },
+    data.record.status === "rectifying" || rectTasks.length > 0
+      ? {
+          key: "rectification",
+          label: (
+            <span>
+              <SafetyCertificateOutlined /> 整改闭环 ({rectTasks.length})
+            </span>
+          ),
+          children: (
+            <div>
+              {releaseCheck && (
+                <Alert
+                  showIcon
+                  type={releaseCheck.canRelease ? "success" : "warning"}
+                  message={
+                    releaseCheck.canRelease
+                      ? "所有整改项均已通过，可放行继续多专业会签"
+                      : releaseCheck.message
+                  }
+                  description={
+                    releaseCheck.total > 0
+                      ? `整改项 ${releaseCheck.total} 项，已通过 ${approvedTaskCount} 项，待处理 ${releaseCheck.pending} 项`
+                      : undefined
+                  }
+                  style={{ marginBottom: 12 }}
+                />
+              )}
+
+              {overdueTasks.length > 0 && (
+                <Alert
+                  showIcon
+                  type="error"
+                  icon={<WarningOutlined />}
+                  message={`超期预警：有 ${overdueTasks.length} 项整改已超过整改期限未通过`}
+                  description={overdueTasks
+                    .map(
+                      (t) =>
+                        `${t.attribute_label}（${t.profession_label}）超期 ${t.days_overdue} 天`,
+                    )
+                    .join("；")}
+                  style={{ marginBottom: 12 }}
+                />
+              )}
+
+              <div
+                style={{
+                  marginBottom: 12,
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                }}
+              >
+                <Text type="secondary">
+                  派单 → 整改方回填 → 核验（重新比对偏差）→ 通过则放行会签
+                </Text>
+                <Space>
+                  <Button
+                    icon={<ThunderboltOutlined />}
+                    onClick={() => {
+                      dispatchAllForm.resetFields();
+                      setDispatchAllModalVisible(true);
+                    }}
+                    disabled={rectTasks.every((t) => t.status !== "pending")}
+                  >
+                    批量派单
+                  </Button>
+                  {data.record.status === "rectifying" && (
+                    <Popconfirm
+                      title="确定放行继续多专业会签？"
+                      description="仅当所有整改项均通过核验后才可放行"
+                      onConfirm={handleRestart}
+                      okText="放行"
+                      cancelText="取消"
+                      disabled={!releaseCheck?.canRelease}
+                    >
+                      <Button
+                        type="primary"
+                        icon={<RedoOutlined />}
+                        disabled={!releaseCheck?.canRelease}
+                      >
+                        放行会签
+                      </Button>
+                    </Popconfirm>
+                  )}
+                </Space>
+              </div>
+
+              <Table
+                columns={rectificationColumns}
+                dataSource={rectTasks}
+                rowKey="id"
+                pagination={false}
+                scroll={{ x: 1200 }}
+                size="small"
+                rowClassName={(t) =>
+                  t.overdue === 1 && t.status !== "approved"
+                    ? "rect-overdue-row"
+                    : ""
+                }
+              />
+            </div>
+          ),
+        }
+      : null,
     {
       key: "changelog",
       label: "变更记录",
@@ -764,13 +1215,22 @@ const ReviewDetail = () => {
             </>
           )}
           {data.record.status === "rectifying" && (
-            <Button
-              type="primary"
-              icon={<RedoOutlined />}
-              onClick={handleRestart}
+            <Tooltip
+              title={
+                releaseCheck?.canRelease
+                  ? "所有整改项已通过，可放行继续会签"
+                  : "仍有整改项未通过，无法放行"
+              }
             >
-              恢复复核
-            </Button>
+              <Button
+                type="primary"
+                icon={<RedoOutlined />}
+                onClick={handleRestart}
+                disabled={!releaseCheck?.canRelease}
+              >
+                放行会签
+              </Button>
+            </Tooltip>
           )}
           {data.record.status === "completed" && (
             <Tag
@@ -882,6 +1342,272 @@ const ReviewDetail = () => {
           </Form.Item>
         </Form>
       </Modal>
+
+      <style>{`.rect-overdue-row td { background: #fff1f0 !important; }`}</style>
+
+      <Modal
+        title={`派单 - ${currentTask?.attribute_label || ""}`}
+        open={dispatchModalVisible}
+        onCancel={() => setDispatchModalVisible(false)}
+        footer={null}
+        width={480}
+      >
+        <Form
+          form={dispatchForm}
+          layout="vertical"
+          onFinish={handleDispatchSubmit}
+        >
+          <Form.Item
+            name="responsible_unit"
+            label="责任单位"
+            rules={[{ required: true, message: "请输入责任单位" }]}
+          >
+            <Input placeholder="如：总承包项目部、机电分包单位" />
+          </Form.Item>
+          <Form.Item
+            name="profession"
+            label="归口专业"
+            rules={[{ required: true, message: "请选择归口专业" }]}
+          >
+            <Select options={PROFESSION_OPTIONS} />
+          </Form.Item>
+          <Form.Item
+            name="deadline"
+            label="整改期限"
+            rules={[{ required: true, message: "请选择整改期限" }]}
+          >
+            <DatePicker style={{ width: "100%" }} />
+          </Form.Item>
+          <Form.Item style={{ marginBottom: 0, textAlign: "right" }}>
+            <Space>
+              <Button onClick={() => setDispatchModalVisible(false)}>
+                取消
+              </Button>
+              <Button type="primary" htmlType="submit">
+                确认派单
+              </Button>
+            </Space>
+          </Form.Item>
+        </Form>
+      </Modal>
+
+      <Modal
+        title={`回填整改情况 - ${currentTask?.attribute_label || ""}`}
+        open={backfillModalVisible}
+        onCancel={() => setBackfillModalVisible(false)}
+        footer={null}
+        width={520}
+      >
+        <Descriptions column={1} size="small" style={{ marginBottom: 12 }}>
+          <Descriptions.Item label="责任单位">
+            {currentTask?.responsible_unit || "-"}
+          </Descriptions.Item>
+          <Descriptions.Item label="整改期限">
+            {currentTask?.deadline || "-"}
+          </Descriptions.Item>
+        </Descriptions>
+        <Form
+          form={backfillForm}
+          layout="vertical"
+          onFinish={handleBackfillSubmit}
+        >
+          <Form.Item
+            name="rectification_result"
+            label="整改情况说明"
+            rules={[{ required: true, message: "请填写整改情况" }]}
+          >
+            <TextArea rows={4} placeholder="请描述整改措施、整改后实测情况等" />
+          </Form.Item>
+          <Form.Item style={{ marginBottom: 0, textAlign: "right" }}>
+            <Space>
+              <Button onClick={() => setBackfillModalVisible(false)}>
+                取消
+              </Button>
+              <Button type="primary" htmlType="submit">
+                提交核验
+              </Button>
+            </Space>
+          </Form.Item>
+        </Form>
+      </Modal>
+
+      <Modal
+        title={`核验（重新比对）- ${currentTask?.attribute_label || ""}`}
+        open={verifyModalVisible}
+        onCancel={() => setVerifyModalVisible(false)}
+        footer={null}
+        width={520}
+      >
+        <Descriptions column={1} size="small" style={{ marginBottom: 12 }}>
+          <Descriptions.Item label="申报值">
+            {currentTask?.declared_value || "-"}
+          </Descriptions.Item>
+          <Descriptions.Item label="整改情况">
+            {currentTask?.rectification_result || "-"}
+          </Descriptions.Item>
+        </Descriptions>
+        <Form form={verifyForm} layout="vertical" onFinish={handleVerifySubmit}>
+          <Form.Item
+            name="remeasured_value"
+            label="复测值"
+            rules={[{ required: true, message: "请填写复测值以重新比对" }]}
+          >
+            <Input placeholder="整改后重新实测的数值" />
+          </Form.Item>
+          <Form.Item
+            name="decision"
+            label="核查结论"
+            rules={[{ required: true, message: "请选择核查结论" }]}
+          >
+            <Radio.Group>
+              <Radio value="approved">通过</Radio>
+              <Radio value="rejected">不通过（退回整改）</Radio>
+            </Radio.Group>
+          </Form.Item>
+          <Form.Item name="verifier" label="核验人">
+            <Input placeholder="请输入核验人姓名" />
+          </Form.Item>
+          <Form.Item name="verify_opinion" label="核验意见">
+            <TextArea rows={3} placeholder="复测比对说明" />
+          </Form.Item>
+          <Form.Item style={{ marginBottom: 0, textAlign: "right" }}>
+            <Space>
+              <Button onClick={() => setVerifyModalVisible(false)}>取消</Button>
+              <Button type="primary" htmlType="submit">
+                提交核验
+              </Button>
+            </Space>
+          </Form.Item>
+        </Form>
+      </Modal>
+
+      <Modal
+        title="批量派单"
+        open={dispatchAllModalVisible}
+        onCancel={() => setDispatchAllModalVisible(false)}
+        footer={null}
+        width={480}
+      >
+        <Alert
+          type="info"
+          showIcon
+          message="将统一派单给同一责任单位，仅对待派单状态的任务生效"
+          style={{ marginBottom: 12 }}
+        />
+        <Form
+          form={dispatchAllForm}
+          layout="vertical"
+          onFinish={handleDispatchAllSubmit}
+        >
+          <Form.Item
+            name="responsible_unit"
+            label="责任单位"
+            rules={[{ required: true, message: "请输入责任单位" }]}
+          >
+            <Input placeholder="如：总承包项目部" />
+          </Form.Item>
+          <Form.Item
+            name="deadline"
+            label="整改期限"
+            rules={[{ required: true, message: "请选择整改期限" }]}
+          >
+            <DatePicker style={{ width: "100%" }} />
+          </Form.Item>
+          <Form.Item style={{ marginBottom: 0, textAlign: "right" }}>
+            <Space>
+              <Button onClick={() => setDispatchAllModalVisible(false)}>
+                取消
+              </Button>
+              <Button type="primary" htmlType="submit">
+                确认批量派单
+              </Button>
+            </Space>
+          </Form.Item>
+        </Form>
+      </Modal>
+
+      <Drawer
+        title={
+          <Space>
+            <FileTextOutlined />
+            <span>整改操作日志 - {currentTask?.attribute_label || ""}</span>
+          </Space>
+        }
+        open={logDrawerVisible}
+        onClose={() => setLogDrawerVisible(false)}
+        width={520}
+      >
+        {currentTask && (
+          <Descriptions size="small" column={1} style={{ marginBottom: 16 }}>
+            <Descriptions.Item label="所属楼栋">
+              {data?.building?.building_name || "-"}
+            </Descriptions.Item>
+            <Descriptions.Item label="所属专业">
+              {currentTask.profession_label}
+            </Descriptions.Item>
+            <Descriptions.Item label="属性名称">
+              {currentTask.attribute_label}
+            </Descriptions.Item>
+            <Descriptions.Item label="当前状态">
+              {getRectStatusTag(currentTask)}
+            </Descriptions.Item>
+            <Descriptions.Item label="当前轮次">
+              第 {currentTask.round} 轮
+            </Descriptions.Item>
+          </Descriptions>
+        )}
+        <Divider style={{ margin: "8px 0 16px" }} />
+        {rectLogs.length === 0 ? (
+          <Empty description="暂无操作日志" />
+        ) : (
+          <List
+            loading={logLoading}
+            dataSource={rectLogs}
+            renderItem={(log) => (
+              <List.Item key={log.id}>
+                <List.Item.Meta
+                  avatar={
+                    <div
+                      style={{
+                        width: 8,
+                        height: 8,
+                        borderRadius: "50%",
+                        background: "#1890ff",
+                        marginTop: 8,
+                      }}
+                    />
+                  }
+                  title={
+                    <Space>
+                      <Tag color="blue">{log.action_label}</Tag>
+                      {log.operator && (
+                        <Text type="secondary">{log.operator}</Text>
+                      )}
+                    </Space>
+                  }
+                  description={
+                    <div>
+                      <div style={{ marginBottom: 4 }}>
+                        {log.remark && (
+                          <Text type="secondary">备注：{log.remark}</Text>
+                        )}
+                        {log.old_status && log.new_status && (
+                          <Text type="secondary">
+                            状态变更：{log.old_status} → {log.new_status}
+                          </Text>
+                        )}
+                      </div>
+                      <Text type="secondary" style={{ fontSize: 12 }}>
+                        {dayjs(log.created_at).format("YYYY-MM-DD HH:mm:ss")}
+                      </Text>
+                    </div>
+                  }
+                />
+              </List.Item>
+            )}
+          />
+        )}
+      </Drawer>
     </div>
   );
 };

@@ -104,6 +104,7 @@ export interface ReviewDetailResponse {
   signatures: ProfessionalSignature[];
   apartments: ApartmentReview[];
   changeLogs: ChangeLog[];
+  rectificationTasks: RectificationTask[];
   hasKeyIssues: boolean;
 }
 
@@ -141,6 +142,12 @@ export interface StatsOverviewResponse {
     label: string;
     count: number;
   }[];
+  rectification: {
+    totalTasks: number;
+    approvedTasks: number;
+    pendingTasks: number;
+    overdueTasks: number;
+  };
 }
 
 export interface DeviationStatsResponse {
@@ -165,4 +172,153 @@ export interface ReviewSetting {
   deviation_threshold: number;
   unit: string;
   description: string;
+}
+
+export type RectificationSourceType = "item" | "apartment";
+
+export type RectificationTaskStatus =
+  | "pending"
+  | "assigned"
+  | "rectified"
+  | "approved";
+
+export interface RectificationTask {
+  id: string;
+  review_record_id: string;
+  building_id: string;
+  source_type: RectificationSourceType;
+  source_id: string;
+  attribute_name: string;
+  attribute_label: string;
+  declared_value: string;
+  measured_value: string | null;
+  deviation_percent: number | null;
+  profession: string;
+  profession_label: string;
+  responsible_unit: string | null;
+  deadline: string | null;
+  round: number;
+  status: RectificationTaskStatus;
+  rectification_result: string | null;
+  rectified_at: string | null;
+  verify_opinion: string | null;
+  verifier: string | null;
+  verified_at: string | null;
+  created_at: string;
+  updated_at: string;
+  project_name?: string;
+  building_no?: string;
+  assign_code?: string;
+  overdue: number;
+  days_overdue: number;
+}
+
+export interface RectificationTasksResponse {
+  tasks: RectificationTask[];
+  total?: number;
+}
+
+export interface RectificationVerifyResponse {
+  task: RectificationTask;
+  recompare: {
+    deviation: number;
+    deviationPercent: number;
+    isKeyCheck: boolean;
+    status: string;
+  } | null;
+  finalApproved: boolean;
+}
+
+export interface RectificationReleaseCheckResponse {
+  canRelease: boolean;
+  total: number;
+  pending: number;
+  message: string;
+}
+
+export interface RectificationRoundtripProfession {
+  profession: string;
+  profession_label: string;
+  task_count: number;
+  total_rounds: number;
+  max_round: number;
+  approved_count: number;
+  pending_count: number;
+  overdue_count: number;
+  rejected_rounds: number;
+  avg_round: number;
+}
+
+export interface RectificationRoundtripAttribute {
+  attribute_name: string;
+  attribute_label: string;
+  task_count: number;
+  total_rounds: number;
+  approved_count: number;
+  rejected_rounds: number;
+}
+
+export interface RectificationRoundtripsResponse {
+  byProfession: RectificationRoundtripProfession[];
+  byAttribute: RectificationRoundtripAttribute[];
+  totals: {
+    totalTasks: number;
+    totalRounds: number;
+    totalApproved: number;
+    totalOverdue: number;
+    totalRejectedRounds: number;
+    totalPending: number;
+  };
+}
+
+export interface RectificationLog {
+  id: string;
+  task_id: string;
+  review_record_id: string;
+  building_id: string;
+  action_type: string;
+  action_label: string;
+  operator: string | null;
+  remark: string | null;
+  old_status: string | null;
+  new_status: string | null;
+  created_at: string;
+}
+
+export interface RectificationLogsResponse {
+  logs: RectificationLog[];
+}
+
+export interface RectificationTaskListResponse {
+  list: RectificationTask[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
+export interface RectificationUnitStat {
+  responsible_unit: string;
+  task_count: number;
+  approved_count: number;
+  pending_count: number;
+  overdue_count: number;
+  total_rounds: number;
+  avg_rounds: number;
+}
+
+export interface RectificationUnitStatsResponse {
+  list: RectificationUnitStat[];
+}
+
+export interface RectificationEfficiencyStat {
+  profession: string;
+  profession_label: string;
+  task_count: number;
+  approved_count: number;
+  avg_total_days: number | null;
+  avg_rectify_days: number | null;
+}
+
+export interface RectificationEfficiencyResponse {
+  byProfession: RectificationEfficiencyStat[];
 }
