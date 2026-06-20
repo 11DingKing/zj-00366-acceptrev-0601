@@ -3,6 +3,20 @@ const router = express.Router();
 const db = require("../db");
 const { v4: uuidv4 } = require("uuid");
 const dayjs = require("dayjs");
+const {
+  PROFESSION_LABELS,
+  ATTR_PROFESSION_MAP,
+  calculateDeviation,
+  deriveStatus,
+  validateKeyCheckRemark,
+  hasKeyIssues,
+  hasUnprocessedKeyIssues,
+  hasUnmeasuredItems,
+  hasUnmeasuredApartments,
+  hasApartmentKeyIssues,
+  hasUnsignedSignatures,
+  buildTaskRow,
+} = require("../utils");
 
 const PROFESSIONS = [
   { key: "architecture", label: "建筑" },
@@ -17,86 +31,6 @@ const ATTRIBUTE_CONFIG = [
   { name: "floors", label: "地上层数", unit: "层" },
   { name: "usage_type", label: "建筑用途", unit: "" },
 ];
-
-const PROFESSION_LABELS = {
-  architecture: "建筑",
-  structure: "结构",
-  fire: "消防",
-};
-
-const ATTR_PROFESSION_MAP = {
-  structure_type: "structure",
-  area: "architecture",
-  height: "architecture",
-  floors: "architecture",
-  usage_type: "architecture",
-  apartment_area: "architecture",
-};
-
-function buildTaskRow(
-  now,
-  reviewRecordId,
-  buildingId,
-  sourceType,
-  sourceId,
-  attr,
-) {
-  const profKey = ATTR_PROFESSION_MAP[attr.attribute_name] || "architecture";
-  return {
-    id: uuidv4(),
-    review_record_id: reviewRecordId,
-    building_id: buildingId,
-    source_type: sourceType,
-    source_id: sourceId,
-    attribute_name: attr.attribute_name,
-    attribute_label: attr.attribute_label,
-    declared_value: String(attr.declared_value),
-    measured_value:
-      attr.measured_value != null ? String(attr.measured_value) : null,
-    deviation_percent: attr.deviation_percent,
-    profession: profKey,
-    profession_label: PROFESSION_LABELS[profKey] || profKey,
-    responsible_unit: null,
-    deadline: dayjs().add(7, "day").format("YYYY-MM-DD"),
-    round: 1,
-    status: "pending",
-    rectification_result: null,
-    rectified_at: null,
-    verify_opinion: null,
-    verifier: null,
-    verified_at: null,
-    created_at: now,
-    updated_at: now,
-  };
-}
-
-function calculateDeviation(attrName, declared, measured, settings) {
-  if (measured === null || measured === undefined || measured === "") {
-    return { deviation: 0, deviationPercent: 0, isKeyCheck: false };
-  }
-
-  const setting = settings.find((s) => s.attribute_name === attrName);
-  const threshold = setting ? setting.deviation_threshold : 3;
-
-  let deviation, deviationPercent;
-
-  if (isNaN(declared) || isNaN(measured)) {
-    deviation = declared !== measured ? 1 : 0;
-    deviationPercent = declared !== measured ? 100 : 0;
-    const isKeyCheck = threshold === 0 && declared !== measured;
-    return { deviation, deviationPercent, isKeyCheck };
-  }
-
-  const decNum = parseFloat(declared);
-  const measNum = parseFloat(measured);
-
-  deviation = measNum - decNum;
-  deviationPercent = decNum === 0 ? 0 : Math.abs((deviation / decNum) * 100);
-
-  const isKeyCheck = deviationPercent > threshold;
-
-  return { deviation, deviationPercent, isKeyCheck };
-}
 
 router.post("/start/:buildingId", (req, res) => {
   const { buildingId } = req.params;
@@ -255,9 +189,7 @@ router.get("/:reviewId", (req, res) => {
     )
     .all(reviewId);
 
-  const hasKeyIssues =
-    items.some((i) => i.is_key_check === 1 && i.status !== "approved") ||
-    apartments.some((a) => a.is_key_check === 1 && a.status !== "approved");
+  const hasKeyIssuesResult = hasKeyIssues(items, apartments);
 
   res.json({
     record,
@@ -266,7 +198,7 @@ router.get("/:reviewId", (req, res) => {
     apartments,
     changeLogs,
     rectificationTasks,
-    hasKeyIssues,
+    hasKeyIssues: hasKeyIssuesResult,
   });
 });
 
@@ -319,9 +251,7 @@ router.get("/building/:buildingId/latest", (req, res) => {
     )
     .all(record.id);
 
-  const hasKeyIssues =
-    items.some((i) => i.is_key_check === 1 && i.status !== "approved") ||
-    apartments.some((a) => a.is_key_check === 1 && a.status !== "approved");
+  const hasKeyIssuesResult = hasKeyIssues(items, apartments);
 
   res.json({
     record,
@@ -330,7 +260,7 @@ router.get("/building/:buildingId/latest", (req, res) => {
     apartments,
     changeLogs,
     rectificationTasks,
-    hasKeyIssues,
+    hasKeyIssues: hasKeyIssuesResult,
   });
 });
 
@@ -354,15 +284,12 @@ router.put("/item/:itemId", (req, res) => {
     settings,
   );
 
-  if (isKeyCheck && (!remark || remark.trim() === "")) {
-    return res.status(400).json({ error: "存在重点核查项，必须填写说明" });
+  const remarkError = validateKeyCheckRemark(isKeyCheck, remark);
+  if (remarkError) {
+    return res.status(400).json({ error: remarkError });
   }
 
-  const status = measured_value
-    ? isKeyCheck
-      ? "rejected"
-      : "approved"
-    : "pending";
+  const status = deriveStatus(measured_value, isKeyCheck);
 
   db.prepare(
     `
@@ -413,15 +340,12 @@ router.put("/apartment/:aptId", (req, res) => {
     settings,
   );
 
-  if (isKeyCheck && (!remark || remark.trim() === "")) {
-    return res.status(400).json({ error: "存在重点核查项，必须填写说明" });
+  const remarkError = validateKeyCheckRemark(isKeyCheck, remark);
+  if (remarkError) {
+    return res.status(400).json({ error: remarkError });
   }
 
-  const status = measured_area
-    ? isKeyCheck
-      ? "rejected"
-      : "approved"
-    : "pending";
+  const status = deriveStatus(measured_area, isKeyCheck);
 
   db.prepare(
     `
@@ -517,31 +441,25 @@ router.post("/submit/:reviewId", (req, res) => {
     .prepare("SELECT * FROM buildings WHERE id = ?")
     .get(record.building_id);
 
-  const unmeasuredItems = items.filter(
-    (i) => !i.measured_value || i.measured_value === "",
-  );
+  const unmeasuredItems = hasUnmeasuredItems(items);
   if (unmeasuredItems.length > 0) {
     return res.status(400).json({ error: "请填写所有属性的实测值" });
   }
 
-  const keyIssues = items.filter(
-    (i) => i.is_key_check === 1 && i.status !== "approved",
-  );
+  const keyIssues = hasUnprocessedKeyIssues(items);
   if (keyIssues.length > 0) {
     return res.status(400).json({ error: "存在未处理的重点核查项，无法提交" });
   }
 
   if (building.usage_type === "residential") {
-    const unmeasuredApts = apartments.filter((a) => !a.measured_area);
+    const unmeasuredApts = hasUnmeasuredApartments(apartments);
     if (unmeasuredApts.length > 0) {
       return res
         .status(400)
         .json({ error: "住宅项目请填写所有套型的实测面积" });
     }
 
-    const aptKeyIssues = apartments.filter(
-      (a) => a.is_key_check === 1 && a.status !== "approved",
-    );
+    const aptKeyIssues = hasApartmentKeyIssues(apartments);
     if (aptKeyIssues.length > 0) {
       return res
         .status(400)
@@ -549,7 +467,7 @@ router.post("/submit/:reviewId", (req, res) => {
     }
   }
 
-  const unsignedSigs = signatures.filter((s) => s.status !== "signed");
+  const unsignedSigs = hasUnsignedSignatures(signatures);
   if (unsignedSigs.length > 0) {
     return res.status(400).json({ error: "请完成所有专业签署意见" });
   }

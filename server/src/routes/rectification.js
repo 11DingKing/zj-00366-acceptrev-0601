@@ -3,21 +3,12 @@ const router = express.Router();
 const db = require("../db");
 const { v4: uuidv4 } = require("uuid");
 const dayjs = require("dayjs");
-
-const PROFESSION_LABELS = {
-  architecture: "建筑",
-  structure: "结构",
-  fire: "消防",
-};
-
-const ATTR_PROFESSION_MAP = {
-  structure_type: "structure",
-  area: "architecture",
-  height: "architecture",
-  floors: "architecture",
-  usage_type: "architecture",
-  apartment_area: "architecture",
-};
+const {
+  PROFESSION_LABELS,
+  ATTR_PROFESSION_MAP,
+  calculateDeviation,
+  deriveStatus,
+} = require("../utils");
 
 const ACTION_TYPE_LABELS = {
   create: "生成整改任务",
@@ -29,33 +20,6 @@ const ACTION_TYPE_LABELS = {
   deadline_change: "变更整改期限",
   remark: "备注",
 };
-
-function calculateDeviation(attrName, declared, measured, settings) {
-  if (measured === null || measured === undefined || measured === "") {
-    return { deviation: 0, deviationPercent: 0, isKeyCheck: false };
-  }
-
-  const setting = settings.find((s) => s.attribute_name === attrName);
-  const threshold = setting ? setting.deviation_threshold : 3;
-
-  if (isNaN(declared) || isNaN(measured)) {
-    const isKeyCheck = threshold === 0 && declared !== measured;
-    return {
-      deviation: declared !== measured ? 1 : 0,
-      deviationPercent: declared !== measured ? 100 : 0,
-      isKeyCheck,
-    };
-  }
-
-  const decNum = parseFloat(declared);
-  const measNum = parseFloat(measured);
-  const deviation = measNum - decNum;
-  const deviationPercent =
-    decNum === 0 ? 0 : Math.abs((deviation / decNum) * 100);
-  const isKeyCheck = deviationPercent > threshold;
-
-  return { deviation, deviationPercent, isKeyCheck };
-}
 
 function decorateTask(task) {
   const overdue =
@@ -348,7 +312,7 @@ router.post("/task/:taskId/verify", (req, res) => {
               remeasured_value,
               settings,
             );
-          const itemStatus = isKeyCheck ? "rejected" : "approved";
+          const itemStatus = deriveStatus(remeasured_value, isKeyCheck);
           db.prepare(
             `
           UPDATE review_items SET
@@ -384,7 +348,7 @@ router.post("/task/:taskId/verify", (req, res) => {
               remeasured_value,
               settings,
             );
-          const aptStatus = isKeyCheck ? "rejected" : "approved";
+          const aptStatus = deriveStatus(remeasured_value, isKeyCheck);
           db.prepare(
             `
           UPDATE apartment_reviews SET
